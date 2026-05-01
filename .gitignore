@@ -1,0 +1,24 @@
+node_modules/
+.env
+*.log
+
+# banco / dados locais
+database.db
+
+# sessões e cache
+.wwebjs_auth/
+.wwebjs_cache/
+sessions/
+
+# arquivos temporários
+tmp-profile*
+core.*
+*.deb
+
+# outros
+dist/
+build/
+
+*.json
+gcp-key.json
+master/gcp-key.json
