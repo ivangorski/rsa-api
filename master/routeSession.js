@@ -185,12 +185,44 @@ function createSession(id, token = null, webhook = null) {
     let contact
 
     try {
-      const c = await msg.getContact()
+      if (msg.fromMe) {
+        const chat = await msg.getChat()
 
-      contact = {
-        jid,
-        phone: c.number || (jid.includes('@c.us') ? jid.split('@')[0] : null),
-        name: c.pushname || c.name || null
+        // Em mensagens enviadas por nós, o "contact" precisa ser o destinatário.
+        // Para grupos, o destinatário é o próprio grupo (sem phone).
+        if (chat.isGroup) {
+          const groupJid =
+            chat?.id?._serialized || (typeof chat?.id === 'string' ? chat.id : jid)
+
+          contact = {
+            jid: groupJid,
+            phone: null,
+            name: chat?.name || null
+          }
+        } else {
+          const c = await chat.getContact()
+          const contactJid = c?.id?._serialized || jid
+
+          contact = {
+            jid: contactJid,
+            phone:
+              c.number ||
+              (contactJid.includes('@c.us') ? contactJid.split('@')[0] : null),
+            name: c.pushname || c.name || null
+          }
+        }
+      } else {
+        // Em mensagens recebidas, o "contact" deve ser o remetente.
+        const c = await msg.getContact()
+        const contactJid = c?.id?._serialized || jid
+
+        contact = {
+          jid: contactJid,
+          phone:
+            c.number ||
+            (contactJid.includes('@c.us') ? contactJid.split('@')[0] : null),
+          name: c.pushname || c.name || null
+        }
       }
     } catch {
       contact = {
