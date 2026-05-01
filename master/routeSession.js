@@ -183,36 +183,52 @@ function createSession(id, token = null, webhook = null) {
     const jid = msg.fromMe ? msg.to : msg.from
 
     let contact
+    let isGroup = false
+    let participantPhone = null
+    let participantJid = null
+    let participantName = null
 
     try {
-      if (msg.fromMe) {
-        const chat = await msg.getChat()
+      const chat = await msg.getChat()
+      isGroup = !!chat?.isGroup
 
-        // Em mensagens enviadas por nós, o "contact" precisa ser o destinatário.
-        // Para grupos, o destinatário é o próprio grupo (sem phone).
-        if (chat.isGroup) {
-          const groupJid =
-            chat?.id?._serialized || (typeof chat?.id === 'string' ? chat.id : jid)
+      if (isGroup) {
+        // Padrão Z-API: em grupo, "contact" representa o chat (grupo),
+        // e o participante (autor) vai em campos separados.
+        const groupJid =
+          chat?.id?._serialized || (typeof chat?.id === 'string' ? chat.id : jid)
 
-          contact = {
-            jid: groupJid,
-            phone: null,
-            name: chat?.name || null
-          }
-        } else {
-          const c = await chat.getContact()
-          const contactJid = c?.id?._serialized || jid
+        contact = {
+          jid: groupJid,
+          phone: null,
+          name: chat?.name || null
+        }
 
-          contact = {
-            jid: contactJid,
-            phone:
-              c.number ||
-              (contactJid.includes('@c.us') ? contactJid.split('@')[0] : null),
-            name: c.pushname || c.name || null
-          }
+        if (!msg.fromMe) {
+          // Autor da mensagem dentro do grupo
+          const c = await msg.getContact()
+          participantJid = c?.id?._serialized || null
+          participantPhone =
+            c.number ||
+            (participantJid && participantJid.includes('@c.us')
+              ? participantJid.split('@')[0]
+              : null)
+          participantName = c.pushname || c.name || null
+        }
+      } else if (msg.fromMe) {
+        // Em mensagens 1:1 enviadas por nós, o "contact" precisa ser o destinatário.
+        const c = await chat.getContact()
+        const contactJid = c?.id?._serialized || jid
+
+        contact = {
+          jid: contactJid,
+          phone:
+            c.number ||
+            (contactJid.includes('@c.us') ? contactJid.split('@')[0] : null),
+          name: c.pushname || c.name || null
         }
       } else {
-        // Em mensagens recebidas, o "contact" deve ser o remetente.
+        // Em mensagens 1:1 recebidas, o "contact" deve ser o remetente.
         const c = await msg.getContact()
         const contactJid = c?.id?._serialized || jid
 
@@ -250,6 +266,10 @@ function createSession(id, token = null, webhook = null) {
         messageId: msg.id._serialized,
         timestamp: msg.timestamp,
         fromMe: msg.fromMe,
+        isGroup,
+        participantPhone,
+        participantJid,
+        participantName,
         contact,
         body: msg.body,
         type: msg.type,
