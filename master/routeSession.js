@@ -167,16 +167,41 @@ function createSession(id, token = null, webhook = null) {
     sessions[id].qr = await QRCode.toDataURL(qr)
     sessions[id].status = 'QR_READY'
     sessions[id].lastActivity = Date.now()
+
+    await sendWebhook(sessions[id].webhook, {
+      event: 'session_status',
+      sessionId: id,
+      data: {
+        status: 'QR_READY',
+        qr: sessions[id].qr
+      }
+    })
   })
 
   client.on('ready', () => {
     sessions[id].status = 'CONNECTED'
     sessions[id].lastActivity = Date.now()
+
+    sendWebhook(sessions[id].webhook, {
+      event: 'session_status',
+      sessionId: id,
+      data: {
+        status: 'CONNECTED'
+      }
+    })
   })
 
   client.on('disconnected', () => {
     sessions[id].status = 'DISCONNECTED'
     sessions[id].lastActivity = Date.now()
+
+    sendWebhook(sessions[id].webhook, {
+      event: 'session_status',
+      sessionId: id,
+      data: {
+        status: 'DISCONNECTED'
+      }
+    })
   })
 
   // ================= PRESENCE =================
@@ -502,6 +527,16 @@ router.post('/session/:id/event', auth, async (req, res) => {
     if (type === 'seen') await chat.sendSeen()
 
     s.lastActivity = Date.now()
+
+    // Notificar via webhook que o evento foi enviado
+    await sendWebhook(s.webhook, {
+      event: 'event_sent',
+      sessionId: req.params.id,
+      data: {
+        number,
+        type
+      }
+    })
 
     res.json({ success: true })
   } catch (err) {

@@ -343,6 +343,14 @@ Indica apenas que o job foi enfileirado; o envio real e o resultado são comunic
 
 Sempre que configurado um `webhook` na criação da sessão (`POST /new`), o servidor faz chamadas `POST` para essa URL com `Content-Type: application/json`.
 
+**Tipos de eventos suportados:**
+- `message` – Mensagens recebidas
+- `message_status` – Status de entrega/leitura de mensagens
+- `message_sent` – Confirmação de mensagens enviadas
+- `session_status` – Mudanças no status da sessão (QR, conectado, desconectado)
+- `presence` – Status de presença de contatos (digitando, online, etc.)
+- `event_sent` – Confirmação de ações enviadas (typing, recording, seen)
+
 ### 10.1. Evento de mensagem recebida/enviada
 
 - **Tipo de event**: `"message"`
@@ -414,6 +422,66 @@ Sempre que configurado um `webhook` na criação da sessão (`POST /new`), o ser
   }
 }
 ```
+
+### 10.4. Evento de status da sessão
+
+- **Tipo de event**: `"session_status"`
+
+```json
+{
+  "event": "session_status",
+  "sessionId": "c2f3a9c4-2b60-4a3e-9c59-7ef235b80eb5",
+  "data": {
+    "status": "CONNECTED"
+  }
+}
+```
+
+- **status**:
+  - `"QR_READY"` – QR code gerado para autenticação (inclui campo `qr` com data URL).
+  - `"CONNECTED"` – Sessão autenticada e conectada.
+  - `"DISCONNECTED"` – Sessão desconectada.
+
+### 10.5. Evento de presença de contato
+
+- **Tipo de event**: `"presence"`
+
+```json
+{
+  "event": "presence",
+  "sessionId": "c2f3a9c4-2b60-4a3e-9c59-7ef235b80eb5",
+  "data": {
+    "jid": "5511999998888@c.us",
+    "status": "typing",
+    "rawStatus": "composing"
+  }
+}
+```
+
+- **status** (mapeado):
+  - `"typing"` – Contato está digitando.
+  - `"recording"` – Contato está gravando áudio.
+  - `"online"` – Contato está online.
+  - `"offline"` – Contato está offline.
+- **rawStatus**: Status bruto do whatsapp-web.js.
+
+### 10.6. Evento de ação enviada
+
+- **Tipo de event**: `"event_sent"`
+
+```json
+{
+  "event": "event_sent",
+  "sessionId": "c2f3a9c4-2b60-4a3e-9c59-7ef235b80eb5",
+  "data": {
+    "number": "5511999998888",
+    "type": "typing"
+  }
+}
+```
+
+- Enviado após executar uma ação via `POST /session/:id/event`.
+- **type**: Mesmo valor enviado na requisição (`"typing"`, `"recording"`, `"seen"`).
 
 ---
 
