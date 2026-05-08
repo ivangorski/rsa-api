@@ -157,7 +157,8 @@ function createSession(id, token = null, webhook = null) {
     status: 'INIT',
     qr: null,
     queue: [],
-    processing: false
+    processing: false,
+    lastActivity: Date.now()
   }
 
   saveSessions()
@@ -165,19 +166,62 @@ function createSession(id, token = null, webhook = null) {
   client.on('qr', async (qr) => {
     sessions[id].qr = await QRCode.toDataURL(qr)
     sessions[id].status = 'QR_READY'
+    sessions[id].lastActivity = Date.now()
   })
 
   client.on('ready', () => {
     sessions[id].status = 'CONNECTED'
+    sessions[id].lastActivity = Date.now()
   })
 
   client.on('disconnected', () => {
     sessions[id].status = 'DISCONNECTED'
+    sessions[id].lastActivity = Date.now()
+  })
+
+  // ================= PRESENCE =================
+
+  client.on('presence_update', async (presence) => {
+    try {
+      sessions[id].lastActivity = Date.now()
+
+      const contactId =
+        presence?.id?._serialized ||
+        presence?.id ||
+        null
+
+      const status =
+        presence?.state ||
+        presence?.status ||
+        null
+
+      let mapped = status
+
+      if (status === 'composing') mapped = 'typing'
+      if (status === 'recording') mapped = 'recording'
+      if (status === 'available') mapped = 'online'
+      if (status === 'unavailable') mapped = 'offline'
+
+      await sendWebhook(sessions[id].webhook, {
+        event: 'presence',
+        sessionId: id,
+        data: {
+          jid: contactId,
+          status: mapped,
+          rawStatus: status
+        }
+      })
+
+    } catch (err) {
+      console.error('Erro presence_update:', err.message)
+    }
   })
 
   // ================= MESSAGE =================
 
   client.on('message_create', async (msg) => {
+    sessions[id].lastActivity = Date.now()
+
     if (msg.from === 'status@broadcast') return
 
     const jid = msg.fromMe ? msg.to : msg.from
@@ -193,8 +237,6 @@ function createSession(id, token = null, webhook = null) {
       isGroup = !!chat?.isGroup
 
       if (isGroup) {
-        // Padrão Z-API: em grupo, "contact" representa o chat (grupo),
-        // e o participante (autor) vai em campos separados.
         const groupJid =
           chat?.id?._serialized || (typeof chat?.id === 'string' ? chat.id : jid)
 
@@ -205,7 +247,6 @@ function createSession(id, token = null, webhook = null) {
         }
 
         if (!msg.fromMe) {
-          // Autor da mensagem dentro do grupo
           const c = await msg.getContact()
           participantJid = c?.id?._serialized || null
           participantPhone =
@@ -216,7 +257,6 @@ function createSession(id, token = null, webhook = null) {
           participantName = c.pushname || c.name || null
         }
       } else if (msg.fromMe) {
-        // Em mensagens 1:1 enviadas por nós, o "contact" precisa ser o destinatário.
         const c = await chat.getContact()
         const contactJid = c?.id?._serialized || jid
 
@@ -228,7 +268,6 @@ function createSession(id, token = null, webhook = null) {
           name: c.pushname || c.name || null
         }
       } else {
-        // Em mensagens 1:1 recebidas, o "contact" deve ser o remetente.
         const c = await msg.getContact()
         const contactJid = c?.id?._serialized || jid
 
@@ -281,6 +320,8 @@ function createSession(id, token = null, webhook = null) {
   // ================= ACK =================
 
   client.on('message_ack', async (msg, ack) => {
+    sessions[id].lastActivity = Date.now()
+
     await sendWebhook(sessions[id].webhook, {
       event: 'message_status',
       sessionId: id,
@@ -295,6 +336,60 @@ function createSession(id, token = null, webhook = null) {
 
   return sessions[id]
 }
+
+// ================= WATCHDOG =================
+
+async function refreshSession(id) {
+  const oldSession = sessions[id]
+
+  if (!oldSession) return
+
+  try {
+    console.log('♻️ Watchdog reiniciando sessão:', id)
+
+    const token = oldSession.token
+    const webhook = oldSession.webhook
+
+    try {
+      await oldSession.client.destroy()
+    } catch (err) {
+      console.warn('Erro destroy watchdog:', err.message)
+    }
+
+    delete sessions[id]
+
+    createSession(id, token, webhook)
+
+  } catch (err) {
+    console.error('Erro watchdog:', err.message)
+  }
+}
+
+setInterval(async () => {
+  try {
+    const now = Date.now()
+
+    for (const id in sessions) {
+      const s = sessions[id]
+
+      if (!s) continue
+
+      if (s.status !== 'CONNECTED') continue
+
+      const idle = now - s.lastActivity
+
+      // 10 minutos
+      if (idle > 10 * 60 * 1000) {
+        console.log(`⚠️ Sessão parada há ${Math.floor(idle / 1000)}s:`, id)
+
+        await refreshSession(id)
+      }
+    }
+
+  } catch (err) {
+    console.error('Erro watchdog loop:', err.message)
+  }
+}, 60000)
 
 // ================= QUEUE =================
 
@@ -329,6 +424,8 @@ async function processQueue(id) {
         msg = await s.client.sendMessage(chatId, media)
         mediaUrl = job.url
       }
+
+      s.lastActivity = Date.now()
 
       await sendWebhook(s.webhook, {
         event: 'message_sent',
@@ -392,7 +489,6 @@ router.post('/session/:id/send', auth, (req, res) => {
   res.json({ queued: true })
 })
 
-// 🔥 RESTAURADO
 router.post('/session/:id/event', auth, async (req, res) => {
   const s = req.session
   const { number, type } = req.body
@@ -405,6 +501,8 @@ router.post('/session/:id/event', auth, async (req, res) => {
     if (type === 'recording') await chat.sendStateRecording()
     if (type === 'seen') await chat.sendSeen()
 
+    s.lastActivity = Date.now()
+
     res.json({ success: true })
   } catch (err) {
     console.error('Erro event:', err)
@@ -412,7 +510,6 @@ router.post('/session/:id/event', auth, async (req, res) => {
   }
 })
 
-// 🔥 RESTAURADO
 router.post('/session/:id/logout', auth, async (req, res) => {
   const id = req.params.id
   const s = sessions[id]
@@ -433,8 +530,6 @@ router.post('/session/:id/logout', auth, async (req, res) => {
   }
 })
 
-
-// 🔄 REFRESH / RECONNECT SESSION
 router.post('/session/:id/refresh', auth, async (req, res) => {
   const id = req.params.id
   const oldSession = sessions[id]
